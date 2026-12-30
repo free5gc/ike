@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -486,4 +487,39 @@ func TestEapAkaMacConstructedMessage(t *testing.T) {
 	h := hmac.New(sha256.New, key)
 	h.Write(zeroed)
 	require.Equal(t, h.Sum(nil)[:16], mac)
+}
+
+// A well-formed packet of a type this package has no decoder for (here PEAP,
+// type 25) must be distinguishable from a malformed one, so a server can
+// answer it with an EAP-Failure instead of discarding it.
+func TestEapUnmarshalUnsupportedType(t *testing.T) {
+	peap := []byte{0x02, 0x07, 0x00, 0x06, 0x19, 0x00}
+
+	var eap eap_message.EAP
+	err := eap.Unmarshal(peap)
+
+	var unsupported *eap_message.UnsupportedEapTypeError
+	require.ErrorAs(t, err, &unsupported)
+	require.Equal(t, eap_message.EapType(25), unsupported.Type)
+	require.EqualError(t, err, "EAP: EAP type[25] is not supported")
+	// Code and Identifier are decoded before the type, so a caller can answer.
+	require.Equal(t, eap_message.EapCodeResponse, eap.Code)
+	require.Equal(t, uint8(7), eap.Identifier)
+}
+
+func TestEapUnmarshalMalformedIsNotUnsupportedType(t *testing.T) {
+	testcases := map[string][]byte{
+		"known type with a broken body": {0x02, 0x01, 0x00, 0x05, 0x32}, // EAP-AKA' without its subtype
+		"length does not match":         {0x02, 0x01, 0x00, 0x20, 0x19, 0x00},
+		"too short":                     {0x02, 0x01, 0x00},
+	}
+	for name, b := range testcases {
+		t.Run(name, func(t *testing.T) {
+			var eap eap_message.EAP
+			err := eap.Unmarshal(b)
+			require.Error(t, err)
+			var unsupported *eap_message.UnsupportedEapTypeError
+			require.False(t, errors.As(err, &unsupported), "a malformed packet is not an unsupported type: %v", err)
+		})
+	}
 }
