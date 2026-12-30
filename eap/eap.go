@@ -126,6 +126,19 @@ func (eap *EAP) Marshal() ([]byte, error) {
 	return eapData, nil
 }
 
+// UnsupportedEapTypeError is returned by EAP.Unmarshal for a packet whose
+// header is valid but whose type has no decoder in this package. Use errors.As
+// to tell it apart from the errors for a malformed packet. Code and Identifier
+// are already decoded when it is returned, so a server can still answer the
+// packet, for example with an EAP-Failure.
+type UnsupportedEapTypeError struct {
+	Type EapType
+}
+
+func (e *UnsupportedEapTypeError) Error() string {
+	return fmt.Sprintf("EAP: EAP type[%d] is not supported", e.Type)
+}
+
 func (eap *EAP) Unmarshal(b []byte) error {
 	if len(b) > 0 {
 		// bounds checking
@@ -172,7 +185,7 @@ func (eap *EAP) Unmarshal(b []byte) error {
 		case EapTypeTtls:
 			eapTypeData = new(EapTtls)
 		default:
-			return errors.Errorf("EAP: EAP type[%d] is not supported", eapType)
+			return &UnsupportedEapTypeError{Type: eapType}
 		}
 
 		if err := eapTypeData.Unmarshal(b[4:]); err != nil {
